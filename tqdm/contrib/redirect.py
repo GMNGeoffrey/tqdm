@@ -38,17 +38,32 @@ class tqdm_redirect(std_tqdm):
         kwargs.setdefault('gui', True)
         super().__init__(*args, **kwargs)
 
-        self._last_percent = -1
+        self._last_percent = 0  # Start at 0, print blocks for 1-100%
         self._header_printed = False
         self._bar_char = '█'
+        self._bar_width = 100  # One character per percent
 
-        # Print the initial line
+        # Print the initial lines
         self._print_header()
 
     def _print_header(self):
-        """Print the initial progress line prefix."""
+        """Print the scale reference line and progress line prefix."""
         if not self._header_printed and not self.disable:
-            self.fp.write("% complete |")
+            # Format total for display
+            total_str = str(self.total) if self.total is not None else '?'
+
+            # Create the scale reference line: "? / 200    |<100 spaces>|"
+            # Pad to align the pipe with "% complete |"
+            prefix = f"? / {total_str}"
+            # "% complete " is 11 chars, so pad prefix to 11 chars
+            prefix = prefix.ljust(11)
+            scale_line = f"{prefix}|{' ' * self._bar_width}|\n"
+
+            # Progress line prefix
+            progress_prefix = "% complete |"
+
+            self.fp.write(scale_line)
+            self.fp.write(progress_prefix)
             self.fp.flush()
             self._header_printed = True
 
@@ -108,7 +123,7 @@ class tqdm_redirect(std_tqdm):
 
     def reset(self, total=None):
         """Reset the progress bar for reuse."""
-        self._last_percent = -1
+        self._last_percent = 0
         self._header_printed = False
         super().reset(total)
         self._print_header()
