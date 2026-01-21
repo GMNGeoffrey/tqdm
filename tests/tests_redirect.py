@@ -232,3 +232,63 @@ class TestRedirect:
 
         lines = output.strip().split('\n')
         assert lines[1].count('█') == 20
+
+
+class TestAutoRedirect:
+    """Test contrib.autoredirect"""
+
+    def test_redirected_uses_redirect_backend(self):
+        """Test that redirected output uses redirect backend."""
+        from tqdm.contrib.autoredirect import tqdm as auto_tqdm
+        from tqdm.contrib.redirect import tqdm_redirect
+
+        with closing(StringIO()) as our_file:
+            # StringIO is not a TTY, so should use redirect backend
+            pbar = auto_tqdm(total=100, ncols=20, file=our_file, ascii=False)
+            assert isinstance(pbar, tqdm_redirect)
+            for _ in range(100):
+                pbar.update(1)
+            pbar.close()
+            output = our_file.getvalue()
+
+        lines = output.strip().split('\n')
+        assert len(lines) == 2
+        assert '? / 100' in lines[0]
+        assert lines[1].count('█') == 20
+
+    def test_is_redirected_helper(self):
+        """Test _is_redirected helper function."""
+        from tqdm.contrib.autoredirect import _is_redirected
+
+        # StringIO has no isatty or returns False
+        assert _is_redirected(StringIO()) is True
+
+        # Create a mock TTY file
+        class MockTTY:
+            def isatty(self):
+                return True
+
+        assert _is_redirected(MockTTY()) is False
+
+    def test_trange_shortcut(self):
+        """Test trange shortcut in autoredirect."""
+        from tqdm.contrib.autoredirect import trange as auto_trange
+
+        with closing(StringIO()) as our_file:
+            for _ in auto_trange(100, ncols=20, file=our_file, ascii=False):
+                pass
+            output = our_file.getvalue()
+
+        lines = output.strip().split('\n')
+        assert lines[1].count('█') == 20
+
+    def test_disable_true_no_output(self):
+        """Test disable=True produces no output even when redirected."""
+        from tqdm.contrib.autoredirect import tqdm as auto_tqdm
+
+        with closing(StringIO()) as our_file:
+            for _ in auto_tqdm(range(100), file=our_file, disable=True):
+                pass
+            output = our_file.getvalue()
+
+        assert output == ''
