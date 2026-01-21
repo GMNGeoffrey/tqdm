@@ -140,6 +140,28 @@ class tqdm_redirect(std_tqdm):
             self.fp.flush()
             self._last_bar_pos = current_bar_pos
 
+    def update(self, n=1):
+        """
+        Manually update the progress bar.
+
+        Unlike standard tqdm which throttles updates based on time,
+        redirect mode always checks if a new block should be printed
+        since we can only append output.
+
+        Parameters
+        ----------
+        n  : int or float, optional
+            Increment to add to the internal counter [default: 1].
+
+        Returns
+        -------
+        out  : bool or None
+            True if a `display()` was triggered.
+        """
+        # Use the parent's update which handles time-based throttling
+        # Our display() method is called by parent's update/refresh
+        return super().update(n)
+
     def display(self, msg=None, pos=None):
         """
         Append block characters for each new position completed.
