@@ -15,9 +15,9 @@ from ..std import tqdm as std_tqdm
 __author__ = {"github.com/": ["gmartinn"]}
 __all__ = ['tqdm_redirect', 'tqdm', 'trange']
 
-# Character sets matching std.Bar
-CHARSET_UTF = ' ' + ''.join(map(chr, range(0x258F, 0x2587, -1)))  # ' ▏▎▍▌▋▊▉█'
-CHARSET_ASCII = " 123456789#"
+# Default fill characters
+BAR_CHAR_UTF = '█'
+BAR_CHAR_ASCII = '#'
 
 
 class tqdm_redirect(std_tqdm):
@@ -68,19 +68,16 @@ class tqdm_redirect(std_tqdm):
         # (ignore any auto-detected terminal width)
         self._bar_width = user_ncols if user_ncols else 100
 
-        # Select character set based on ascii parameter
+        # Select fill character based on ascii parameter
         if self.ascii:
             if isinstance(self.ascii, str):
-                # Custom charset string provided
-                self._charset = self.ascii
+                # Custom charset string provided - use last character
+                self._bar_char = self.ascii[-1]
             else:
-                # Use default ASCII charset
-                self._charset = CHARSET_ASCII
+                # Use default ASCII character
+                self._bar_char = BAR_CHAR_ASCII
         else:
-            self._charset = CHARSET_UTF
-
-        # The "full" character is the last one in the charset
-        self._bar_char = self._charset[-1]
+            self._bar_char = BAR_CHAR_UTF
 
         # Track last printed position (in bar units, not percentage)
         # Start at 0 so we can print initial progress
