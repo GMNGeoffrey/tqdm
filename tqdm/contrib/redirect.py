@@ -32,9 +32,17 @@ class tqdm_redirect(std_tqdm):
     - total, initial: control the range
     - ncols: bar width (default: 100)
     - ascii: use ASCII characters instead of unicode
-    - desc: description shown in the header
+    - desc: description shown in the header (must be set at init)
     - disable: disable output entirely
     - file: output destination
+    - mininterval, maxinterval, miniters: time-based throttling
+
+    Limitations (due to append-only output):
+    - set_description() after init has no effect
+    - set_postfix() after init has no effect
+    - clear() is a no-op
+    - Nested bars not supported
+    - No ETA or rate statistics displayed
     """
 
     def __init__(self, *args, **kwargs):

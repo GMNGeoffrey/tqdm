@@ -181,3 +181,54 @@ class TestRedirect:
     def test_class_alias(self):
         """Test that tqdm is alias for tqdm_redirect."""
         assert tqdm is tqdm_redirect
+
+    def test_mininterval_throttling(self):
+        """Test that mininterval throttling is preserved from parent."""
+        with closing(StringIO()) as our_file:
+            # Very fast iterations should still complete correctly
+            for _ in tqdm(range(1000), ncols=100, file=our_file,
+                          ascii=False, mininterval=0.1):
+                pass
+            output = our_file.getvalue()
+
+        lines = output.strip().split('\n')
+        # Should still have 100 blocks at completion
+        assert lines[1].count('█') == 100
+
+    def test_leave_true(self):
+        """Test leave=True keeps output (default behavior for redirect)."""
+        with closing(StringIO()) as our_file:
+            for _ in tqdm(range(100), ncols=10, file=our_file, ascii=False,
+                          leave=True):
+                pass
+            output = our_file.getvalue()
+
+        # Output should be present
+        assert '█' in output
+        lines = output.strip().split('\n')
+        assert len(lines) == 2
+
+    def test_large_total(self):
+        """Test with a large total value."""
+        with closing(StringIO()) as our_file:
+            pbar = tqdm(total=1000000, ncols=50, file=our_file, ascii=False)
+            for _ in range(100):
+                pbar.update(10000)  # 1% each
+            pbar.close()
+            output = our_file.getvalue()
+
+        lines = output.strip().split('\n')
+        assert '? / 1000000' in lines[0]
+        assert lines[1].count('█') == 50
+
+    def test_float_progress(self):
+        """Test with float updates."""
+        with closing(StringIO()) as our_file:
+            pbar = tqdm(total=100.0, ncols=20, file=our_file, ascii=False)
+            for _ in range(10):
+                pbar.update(10.0)
+            pbar.close()
+            output = our_file.getvalue()
+
+        lines = output.strip().split('\n')
+        assert lines[1].count('█') == 20
