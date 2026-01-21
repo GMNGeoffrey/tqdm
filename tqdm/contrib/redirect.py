@@ -1,10 +1,9 @@
 """
 Progress bar optimized for redirected output (no carriage return support).
 
-Instead of overwriting the progress bar, only appends new block characters
-progress. This avoids the issue where your log files are full of repeated tqdm
-progress bars and nothing else. The tradeoff is that you lose a lot of the nice
-features of tqdm like remaining time estimation.
+Instead of overwriting the progress bar, appends one block character per
+percent of progress. This is ideal when output is being redirected to a file
+or piped to another process where carriage return has no effect.
 
 Usage:
 >>> from tqdm.contrib.redirect import tqdm, trange
@@ -20,18 +19,20 @@ __all__ = ['tqdm_redirect', 'tqdm', 'trange']
 BAR_CHAR_UTF = '█'
 BAR_CHAR_ASCII = '#'
 
+# Default bar width when terminal width cannot be detected (redirected output)
+DEFAULT_BAR_WIDTH = 100
+
 
 class tqdm_redirect(std_tqdm):
     """
     Progress bar that appends characters instead of overwriting.
 
-    Outputs one block character per 1% progress (or per 1/ncols if ncols
-    is specified), making it suitable for redirected output where
-    carriage return doesn't work.
+    Outputs block characters as progress increases, making it suitable
+    for redirected output where carriage return doesn't work.
 
     Supports most standard tqdm parameters:
     - total, initial: control the range
-    - ncols: bar width (default: 100)
+    - ncols: total width of output (auto-detected, fallback bar width: 100)
     - ascii: use ASCII characters instead of unicode
     - desc: description shown in the header (must be set at init)
     - disable: disable output entirely
@@ -54,20 +55,13 @@ class tqdm_redirect(std_tqdm):
         ----------
         All standard tqdm parameters are supported.
         """
-        # Capture user's explicit ncols before parent class potentially modifies it
-        user_ncols = kwargs.get('ncols', None)
-
-        # Disable terminal status_printer by setting gui=True
-        kwargs.setdefault('gui', True)
+        # We need to set this first because super().__init__ calls display
+        self._header_printed = False
         super().__init__(*args, **kwargs)
 
         # If disabled, skip initialization
         if self.disable:
             return
-
-        # Determine bar width: use user's ncols or default to 100
-        # (ignore any auto-detected terminal width)
-        self._bar_width = user_ncols if user_ncols else 100
 
         # Select fill character based on ascii parameter
         if self.ascii:
@@ -80,83 +74,68 @@ class tqdm_redirect(std_tqdm):
         else:
             self._bar_char = BAR_CHAR_UTF
 
-        # Track last printed position (in bar units, not percentage)
-        # Start at 0 so we can print initial progress
-        self._last_bar_pos = 0
-        self._header_printed = False
+        self.previous_bar_pos = 0
 
-        # Print the initial lines
+        # Build prefix strings for header and progress lines
+        total_str = str(self.total) if self.total is not None else '?'
+        desc_str = f"{self.desc}: " if self.desc else ""
+        self._header_prefix = f"{desc_str}? / {total_str} "
+        self._progress_prefix = f"{desc_str}% complete "
+        len_prefix = max(len(self._progress_prefix), len(self._header_prefix))
+
+        # Calculate bar width based on ncols (if detected) or use default
+        # Similar to std tqdm: if ncols is known, calculate bar width; otherwise use fallback
+        if self.ncols is not None:
+            # ncols specified or detected from terminal: bar_width = ncols - prefix - 2 (delimiters)
+            self._bar_width = max(1, self.ncols - len_prefix - 2)
+        else:
+            # ncols not detected (redirected output): use default bar width
+            self._bar_width = DEFAULT_BAR_WIDTH
+
+        # Pad header prefix to align with progress prefix
+        self._header_prefix = self._header_prefix.ljust(len_prefix)
+        self._progress_prefix = self._progress_prefix.ljust(len_prefix)
+
+        # Print the header (scale reference line and progress line prefix)
         self._print_header()
-
-        # Print any initial progress (for when initial > 0)
-        self._print_progress()
-
-    def _get_current_bar_pos(self):
-        """Calculate current bar position (0 to _bar_width)."""
-        if self.total is None or self.total == 0:
-            return 0
-        # Calculate position ensuring we don't exceed bar width
-        return min(int(self._bar_width * self.n / self.total), self._bar_width)
 
     def _print_header(self):
         """Print the scale reference line and progress line prefix."""
-        if not self._header_printed and not self.disable:
-            # Format total for display
-            total_str = str(self.total) if self.total is not None else '?'
-
-            # Build the first line prefix with optional description
-            if self.desc:
-                desc_text = self.desc.rstrip(': ')
-                first_prefix = f"{desc_text}: ? / {total_str}"
-            else:
-                first_prefix = f"? / {total_str}"
-
-            # Build the second line prefix
-            if self.desc:
-                desc_text = self.desc.rstrip(': ')
-                second_prefix = f"{desc_text}: % complete "
-            else:
-                second_prefix = "% complete "
-
-            # Pad first prefix to align with second prefix
-            first_prefix = first_prefix.ljust(len(second_prefix))
-
-            # Create the scale reference line
-            scale_line = f"{first_prefix}|{' ' * self._bar_width}|\n"
-
-            # Progress line prefix
-            progress_prefix = f"{second_prefix}|"
-
-            self.fp.write(scale_line)
-            self.fp.write(progress_prefix)
-            self.fp.flush()
-            self._header_printed = True
-
-    def _print_progress(self):
-        """Print any new progress blocks."""
-        if self.disable:
+        if self._header_printed or self.disable:
             return
 
-        current_bar_pos = self._get_current_bar_pos()
+        # Scale reference line
+        self.fp.write(f"{self._header_prefix}|{' ' * self._bar_width}|\n")
+        # Progress line prefix
+        self.fp.write(f"{self._progress_prefix}|")
+        self.fp.flush()
+        self._header_printed = True
 
-        # Print blocks for each new position
-        if current_bar_pos > self._last_bar_pos:
-            blocks_to_print = current_bar_pos - self._last_bar_pos
-            self.fp.write(self._bar_char * blocks_to_print)
-            self.fp.flush()
-            self._last_bar_pos = current_bar_pos
+        # Print any initial progress
+        self.display()
+
+    def _get_bar_pos(self, n):
+        """Calculate bar position (0 to _bar_width) for a given n value."""
+        if self.total is None or self.total == 0:
+            return 0
+        return min(int(self._bar_width * n / self.total), self._bar_width)
 
     def display(self, msg=None, pos=None):
         """
-        Append block characters for each new position completed.
-
-        Unlike the standard tqdm display which overwrites, this appends
-        characters as progress increases.
+        Append block characters for new progress.
         """
-        if self.disable:
+        if self.disable or not self._header_printed:
             return False
 
-        self._print_progress()
+        new_bar_pos = self._get_bar_pos(self.n)
+
+        # Print blocks for each new position
+        if new_bar_pos > self.previous_bar_pos:
+            blocks_to_print = new_bar_pos - self.previous_bar_pos
+            self.fp.write(self._bar_char * blocks_to_print)
+            self.fp.flush()
+            self.previous_bar_pos = new_bar_pos
+
         return True
 
     def close(self):
@@ -164,8 +143,8 @@ class tqdm_redirect(std_tqdm):
         if self.disable:
             return
 
-        # Final progress update
-        self._print_progress()
+        # Final progress update to print any remaining blocks
+        self.display()
 
         # Print closing pipe and newline
         if self._header_printed:
@@ -186,7 +165,6 @@ class tqdm_redirect(std_tqdm):
         """Reset the progress bar for reuse."""
         self._header_printed = False
         super().reset(total)
-        self._last_bar_pos = self._get_current_bar_pos()
         self._print_header()
 
 
@@ -197,4 +175,3 @@ tqdm = tqdm_redirect
 def trange(*args, **kwargs):
     """Shortcut for tqdm_redirect(range(*args), **kwargs)."""
     return tqdm(range(*args), **kwargs)
-
