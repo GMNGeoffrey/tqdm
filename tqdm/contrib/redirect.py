@@ -22,6 +22,9 @@ BAR_CHAR_ASCII = '#'
 # Default bar width when terminal width cannot be detected (redirected output)
 DEFAULT_BAR_WIDTH = 100
 
+# Approximate space needed for rate suffix: " [MM:SS, 123.45it/s]" ≈ 20 chars
+RATE_SUFFIX_WIDTH = 20
+
 
 class tqdm_redirect(std_tqdm):
     """
@@ -44,7 +47,6 @@ class tqdm_redirect(std_tqdm):
     - set_postfix() after init has no effect
     - clear() is a no-op
     - Nested bars not supported
-    - No ETA or rate statistics displayed
     """
 
     def __init__(self, *args, **kwargs):
@@ -84,10 +86,10 @@ class tqdm_redirect(std_tqdm):
         len_prefix = max(len(self._progress_prefix), len(self._header_prefix))
 
         # Calculate bar width based on ncols (if detected) or use default
-        # Similar to std tqdm: if ncols is known, calculate bar width; otherwise use fallback
+        # Reserve space for: prefix + "|" + bar + "|" + rate_suffix
         if self.ncols is not None:
-            # ncols specified or detected from terminal: bar_width = ncols - prefix - 2 (delimiters)
-            self._bar_width = max(1, self.ncols - len_prefix - 2)
+            # ncols specified or detected from terminal
+            self._bar_width = max(1, self.ncols - len_prefix - 2 - RATE_SUFFIX_WIDTH)
         else:
             # ncols not detected (redirected output): use default bar width
             self._bar_width = DEFAULT_BAR_WIDTH
@@ -99,13 +101,33 @@ class tqdm_redirect(std_tqdm):
         # Print the header (scale reference line and progress line prefix)
         self._print_header()
 
+    def _format_rate(self):
+        """Format the rate string like standard tqdm: [elapsed, rate]."""
+        elapsed = self._time() - self.start_t
+        elapsed_str = self.format_interval(elapsed)
+
+        # Calculate rate
+        n_done = self.n - self.initial
+        if elapsed > 0 and n_done > 0:
+            rate = n_done / elapsed
+            inv_rate = 1 / rate
+            # Use inverse rate format if slower than 1 it/s
+            if inv_rate > 1:
+                rate_str = f'{inv_rate:5.2f}s/{self.unit}'
+            else:
+                rate_str = f'{rate:5.2f}{self.unit}/s'
+        else:
+            rate_str = f'?{self.unit}/s'
+
+        return f' [{elapsed_str}, {rate_str}]'
+
     def _print_header(self):
         """Print the scale reference line and progress line prefix."""
         if self._header_printed or self.disable:
             return
 
-        # Scale reference line
-        self.fp.write(f"{self._header_prefix}|{' ' * self._bar_width}|\n")
+        # Scale reference line (with space reserved for rate suffix)
+        self.fp.write(f"{self._header_prefix}|{' ' * self._bar_width}|{' ' * RATE_SUFFIX_WIDTH}\n")
         # Progress line prefix
         self.fp.write(f"{self._progress_prefix}|")
         self.fp.flush()
@@ -146,9 +168,10 @@ class tqdm_redirect(std_tqdm):
         # Final progress update to print any remaining blocks
         self.display()
 
-        # Print closing pipe and newline
+        # Print closing pipe and rate info
         if self._header_printed:
-            self.fp.write("|\n")
+            rate_suffix = self._format_rate()
+            self.fp.write(f"|{rate_suffix}\n")
             self.fp.flush()
 
         # Mark as disabled to prevent double-close
